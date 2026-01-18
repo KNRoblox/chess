@@ -1,147 +1,124 @@
-# Create a multiplayer PvP chess HTML using Firebase Realtime Database for link-based play.
-# Notes:
-# - No move hints/highlights.
-# - Share link with room id (?room=XXXX).
-# - Realistic board via chessboard.js.
-# - Uses chess.js for rules.
-html = """<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="vi">
 <head>
 <meta charset="UTF-8">
 <title>Cờ vua online – Người vs Người</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard.min.css">
+
+<link rel="stylesheet"
+href="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard.min.css">
+
 <style>
-  body{font-family:Arial,Helvetica,sans-serif;background:#2b2b2b;color:#eee}
-  .wrap{max-width:900px;margin:10px auto;display:grid;grid-template-columns:420px 1fr;gap:12px}
-  #board{width:420px;margin:auto}
-  .panel{background:#1f1f1f;border-radius:8px;padding:10px}
-  .row{display:flex;justify-content:space-between;align-items:center;margin:6px 0}
-  .btn{padding:6px 10px;border:0;border-radius:6px;cursor:pointer}
-  .btn.primary{background:#4f46e5;color:#fff}
-  .mono{font-family:monospace}
-  a{color:#93c5fd}
+body{
+  background:#2b2b2b;
+  color:#eee;
+  font-family:Arial;
+}
+#board{
+  width:400px;
+  margin:20px auto;
+}
+.panel{
+  max-width:400px;
+  margin:auto;
+  background:#1f1f1f;
+  padding:10px;
+  border-radius:8px;
+}
 </style>
 </head>
+
 <body>
-<div class="wrap">
-  <div id="board"></div>
-  <div class="panel">
-    <div class="row">
-      <div id="status"><b>Đang kết nối…</b></div>
-      <button class="btn primary" onclick="resetGame()">Reset</button>
-    </div>
-    <div class="row mono">
-      <div>Phòng:</div>
-      <div id="room"></div>
-    </div>
-    <p class="mono">Chia sẻ link này cho bạn bè để chơi cùng.</p>
-    <p class="mono" id="link"></p>
-    <p class="mono">Vai trò: <span id="role"></span></p>
-  </div>
+
+<h3 style="text-align:center">CỜ VUA ONLINE – NGƯỜI vs NGƯỜI</h3>
+
+<div id="board"></div>
+
+<div class="panel">
+  <div id="status">Đang kết nối…</div>
+  <div>Phòng: <b id="room"></b></div>
+  <div>Vai trò: <b id="role">—</b></div>
+  <p>Gửi link này cho bạn bè:</p>
+  <code id="link"></code>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/1.0.0/chess.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard.min.js"></script>
 
-<!-- Firebase -->
-<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
-
 <script>
-// ==== CONFIG FIREBASE (demo public) ====
-// Bạn có thể thay bằng project Firebase của bạn để ổn định hơn.
-const firebaseConfig = {
-  apiKey: "demo",
-  authDomain: "demo.firebaseapp.com",
-  databaseURL: "https://demo-default-rtdb.firebaseio.com",
-  projectId: "demo",
-};
-firebase.initializeApp(firebaseConfig);
-const db = firebase.database();
-
-// ==== ROOM ====
+/* ===== ROOM ===== */
 const params = new URLSearchParams(location.search);
-let room = params.get('room');
-if (!room) {
+let room = params.get("room");
+if(!room){
   room = Math.random().toString(36).slice(2,8);
-  location.search = '?room=' + room;
+  location.search = "?room=" + room;
 }
-document.getElementById('room').innerText = room;
-document.getElementById('link').innerText = location.href;
+document.getElementById("room").innerText = room;
+document.getElementById("link").innerText = location.href;
 
-// ==== GAME ====
+/* ===== GAME ===== */
 const game = new Chess();
-let role = null; // 'w' or 'b'
+let role = null;
 
-const board = Chessboard('board', {
+/* ===== SERVER (DEMO) ===== */
+const socket = new WebSocket("wss://echo.websocket.events");
+
+socket.onopen = () => {
+  document.getElementById("status").innerText = "Đã kết nối";
+  if(!localStorage.getItem("joined_"+room)){
+    role = "w";
+    localStorage.setItem("joined_"+room,"1");
+  }else{
+    role = "b";
+  }
+  document.getElementById("role").innerText =
+    role === "w" ? "Trắng" : "Đen";
+};
+
+socket.onmessage = e => {
+  try{
+    const data = JSON.parse(e.data);
+    if(data.room === room && data.fen){
+      game.load(data.fen);
+      board.position(data.fen);
+      updateStatus();
+    }
+  }catch{}
+};
+
+function send(){
+  socket.send(JSON.stringify({
+    room: room,
+    fen: game.fen()
+  }));
+}
+
+/* ===== BOARD ===== */
+const board = Chessboard("board",{
   draggable:true,
-  position:'start',
-  showNotation:true,
-  onDragStart: (source, piece) => {
-    if (!role) return false;
-    if (game.game_over()) return false;
-    if (game.turn() !== role) return false;
-    if (role === 'w' && piece.startsWith('b')) return false;
-    if (role === 'b' && piece.startsWith('w')) return false;
+  position:"start",
+  onDragStart:(s,p)=>{
+    if(game.game_over()) return false;
+    if(game.turn() !== role) return false;
+    if(role==="w" && p.startsWith("b")) return false;
+    if(role==="b" && p.startsWith("w")) return false;
   },
-  onDrop: (source, target) => {
-    const move = game.move({from:source,to:target,promotion:'q'});
-    if (move === null) return 'snapback';
-    pushState();
+  onDrop:(s,t)=>{
+    const move = game.move({from:s,to:t,promotion:"q"});
+    if(move===null) return "snapback";
+    send();
     updateStatus();
   }
 });
 
 function updateStatus(){
-  let s = game.turn()==='w'?'Trắng đi':'Đen đi';
-  if (game.in_checkmate()) s='CHECKMATE';
-  else if (game.in_draw()) s='Hòa';
-  else if (game.in_check()) s+=' (Check)';
-  document.getElementById('status').innerHTML = '<b>'+s+'</b>';
-}
-
-// ==== SYNC ====
-const roomRef = db.ref('rooms/'+room);
-roomRef.once('value', snap => {
-  if (!snap.exists()) {
-    role = 'w';
-    roomRef.set({ fen: game.fen(), turn:'w', players:1 });
-  } else {
-    role = 'b';
-    roomRef.update({ players: (snap.val().players||1)+1 });
-  }
-  document.getElementById('role').innerText = role==='w'?'Trắng':'Đen';
-  updateStatus();
-});
-
-roomRef.on('value', snap => {
-  const v = snap.val();
-  if (!v) return;
-  if (v.fen && v.fen !== game.fen()) {
-    game.load(v.fen);
-    board.position(v.fen);
-    updateStatus();
-  }
-});
-
-function pushState(){
-  roomRef.update({ fen: game.fen(), turn: game.turn() });
-}
-
-function resetGame(){
-  game.reset();
-  board.start();
-  pushState();
-  updateStatus();
+  let text = game.turn()==="w" ? "Trắng đi" : "Đen đi";
+  if(game.in_checkmate()) text="CHECKMATE";
+  else if(game.in_check()) text+=" (Check)";
+  document.getElementById("status").innerText=text;
 }
 </script>
+
 </body>
 </html>
-"""
-path = "/mnt/data/chess_online_pvp.html"
-with open(path, "w", encoding="utf-8") as f:
-    f.write(html)
-
-path
